@@ -3,6 +3,7 @@ import { fromSqft } from '../utils/area.js';
 import { formatPhoneForDisplay, toTelHref, toWhatsAppHref } from '../utils/phone.js';
 import { serialize } from '../utils/money.js';
 import { allowedNextStatuses } from './property.service.js';
+import { youtubeThumbnailUrl } from '../utils/video.js';
 import type { PropertyDetail, PropertyWithVideos } from './property.service.js';
 
 /**
@@ -24,6 +25,15 @@ function serializeVideo(video: PropertyWithVideos['videos'][number]) {
     embedUrl: video.embedUrl,
     label: video.label,
     sortOrder: video.sortOrder,
+    /**
+     * Present for YouTube only, and free — the poster path is derived from the video id
+     * with no network call, so every list row can carry it.
+     *
+     * TikTok needs an oEmbed round trip and is fetched on demand from
+     * `/properties/videos/:id/thumbnail`. Facebook publishes no thumbnail at all without
+     * a registered app token, so it stays null and the UI shows its provider mark.
+     */
+    thumbnailUrl: youtubeThumbnailUrl(video.embedUrl),
   };
 }
 

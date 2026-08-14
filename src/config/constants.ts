@@ -34,3 +34,23 @@ export const VIDEO_EMBED_HOSTS = [
   'https://www.tiktok.com',
   'https://www.youtube-nocookie.com',
 ] as const;
+
+/**
+ * Hosts serving video poster images, for the frontend CSP's `img-src`.
+ *
+ * Separate from VIDEO_EMBED_HOSTS because they are genuinely different directives and
+ * different hosts: a video is framed from `youtube-nocookie.com` but its thumbnail comes
+ * from `ytimg.com`. Listing them together would either over-permit `frame-src` or leave
+ * `img-src` short, and a missing entry here shows up as a silently blank poster.
+ *
+ * TikTok signs its CDN URLs on a rotating subdomain (`p16-…`, `p19-…`), so the wildcard
+ * is deliberate — pinning one would break the day they change it.
+ *
+ * Facebook is absent on purpose: it publishes no thumbnail without a registered app
+ * token, so nothing is ever loaded from it.
+ */
+export const VIDEO_THUMBNAIL_HOSTS = [
+  'https://i.ytimg.com',
+  'https://*.tiktokcdn.com',
+  'https://*.tiktokcdn-us.com',
+] as const;

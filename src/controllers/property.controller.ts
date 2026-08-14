@@ -7,6 +7,7 @@ import {
 } from '../services/property.serializer.js';
 import * as pipelineService from '../services/pipeline.service.js';
 import * as propertyService from '../services/property.service.js';
+import * as thumbnailService from '../services/videoThumbnail.service.js';
 import type { SessionContextInfo } from '../services/session.service.js';
 import { buildPaginationMeta, sendSuccess } from '../utils/apiResponse.js';
 import { asyncErrorHandler } from '../utils/asyncErrorHandler.js';
@@ -183,4 +184,24 @@ export const getPipeline = asyncErrorHandler(async (_req, res) => {
       ),
     },
   });
+});
+
+/**
+ * A video's poster image.
+ *
+ * Keyed by the stored video id, never by a URL the caller supplies — the only address
+ * this ever fetches is one the server built and saved itself, which is what keeps it
+ * from being an SSRF. 204 covers both "provider has no poster" and "no such video":
+ * indistinguishable to the UI, and neither is worth failing a page over.
+ */
+export const getVideoThumbnail = asyncErrorHandler(async (req, res) => {
+  const { videoId } = req.params as { videoId: string };
+  const thumbnail = await thumbnailService.getVideoThumbnail(videoId);
+
+  if (!thumbnail) {
+    res.status(204).end();
+    return;
+  }
+
+  sendSuccess(res, { data: { thumbnail } });
 });

@@ -39,6 +39,13 @@ router
  *  the uuid validator rejects it with a confusing 400. */
 router.get('/pipeline', propertyController.getPipeline);
 
+/** Same ordering rule: "videos" must not be swallowed by `/:id`. */
+router.get(
+  '/videos/:videoId/thumbnail',
+  validate({ params: uuidParam('videoId') }),
+  propertyController.getVideoThumbnail,
+);
+
 router
   .route('/:id')
   .get(validate({ params: idParam }), propertyController.getProperty)

@@ -184,6 +184,50 @@ export function parseVideoUrl(input: string): ParsedVideo {
   }
 }
 
+/**
+ * The poster image for a stored video, where one can be had without a network call.
+ *
+ * Only YouTube qualifies: its thumbnail lives at a fixed path keyed by the video id, so
+ * it is pure derivation. TikTok needs an oEmbed round trip (see `video.thumbnail.ts`),
+ * and Facebook publishes no thumbnail at all without a registered app token — verified
+ * against `graph.facebook.com/oembed_video`, which returns `html` and `width` but no
+ * `thumbnail_url` unauthenticated.
+ *
+ * Derived from the stored `embedUrl` rather than the pasted URL, because that value was
+ * built by this module from a validated id — so the id is known-safe and there is no
+ * second chance to smuggle anything in.
+ */
+export function youtubeThumbnailUrl(embedUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(embedUrl);
+  } catch {
+    return null;
+  }
+
+  if (parsed.hostname !== 'www.youtube-nocookie.com') return null;
+
+  const id = parsed.pathname.split('/').filter(Boolean)[1];
+  if (!id || !YOUTUBE_ID.test(id)) return null;
+
+  /**
+   * `mqdefault`, deliberately, out of five available sizes:
+   *
+   *   default        120×90    4:3, black bars baked in
+   *   mqdefault      320×180   16:9, no bars, always present  ← this one
+   *   hqdefault      480×360   4:3, black bars baked in
+   *   sddefault      640×480   4:3, and often missing
+   *   maxresdefault  1280×720  16:9, but 404s on anything never uploaded in HD
+   *
+   * The 4:3 variants letterbox a 16:9 video *inside the image file*, so they render with
+   * their own black bars inside our 16:9 frame — bars on bars. `maxresdefault` is the
+   * sharp one but its 404 leaves a hole. `mqdefault` is the only size that is both
+   * correctly proportioned and guaranteed to exist; it is soft on a large frame, which
+   * is a fair price for never being wrong.
+   */
+  return `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+}
+
 /** Non-throwing variant, for callers that want to test a URL without handling an error. */
 export function tryParseVideoUrl(input: string): ParsedVideo | null {
   try {
