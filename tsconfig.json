@@ -1,0 +1,49 @@
+{
+  "compilerOptions": {
+    /* Language and module system.
+       NodeNext + "type": "module" means relative imports carry an explicit .js
+       extension. That looks odd in TypeScript source but it is what Node actually
+       resolves at runtime, so `tsc` output runs with no loader, no bundler and no
+       path-alias resolution step. */
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "verbatimModuleSyntax": true,
+
+    /* Emit */
+    "outDir": "dist",
+    "rootDir": ".",
+    "sourceMap": true,
+    "declaration": false,
+    "removeComments": false,
+
+    /* Type checking — strict, plus the two extra flags that catch real bugs:
+       noUncheckedIndexedAccess forces a check on arr[i] / obj[key] lookups, and
+       noImplicitOverride keeps subclass overrides honest. */
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "forceConsistentCasingInFileNames": true,
+
+    /* Interop */
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+
+    "types": ["node"]
+  },
+  "include": [
+    "src/**/*.ts",
+    "tests/**/*.ts",
+    "prisma/**/*.ts",
+    "scripts/**/*.ts",
+    "prisma.config.ts",
+    "vitest.config.ts"
+  ],
+  "exclude": ["node_modules", "dist"]
+}

@@ -1,0 +1,17 @@
+node_modules/
+dist/
+coverage/
+
+# Secrets — .env.example is committed, .env is never
+.env
+.env.*
+!.env.example
+
+# Runtime scratch
+tmp/*
+!tmp/.gitkeep
+*.log
+
+.DS_Store
+.vscode/
+.idea/

@@ -1,0 +1,392 @@
+// ThikanaGhor — property referral dashboard
+//
+// Conventions used throughout:
+//   • UUID primary keys (@db.Uuid) — no sequential IDs leaking record counts.
+//   • Money is Decimal(14,2). Never Float. 14 digits covers ~999 billion Taka.
+//   • Timestamps are timestamptz(3) and always stored in UTC.
+//   • Soft delete via `deletedAt` on Property and Buyer; reads filter it out.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// The pg_trgm extension and the GIN trigram indexes that power search are created
+// in a hand-written migration. Prisma's schema syntax cannot express `gin_trgm_ops`,
+// and declaring the extension here would require the postgresqlExtensions preview
+// feature for no benefit.
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Enums
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum PropertyType {
+  LAND
+  PLOT
+  FLAT
+  BUILDING
+  COMMERCIAL
+}
+
+/// The deal pipeline. Legal transitions live in property.service.ts, not here —
+/// Prisma cannot express a state machine, and duplicating the rules invites drift.
+enum PropertyStatus {
+  NEW
+  CONTACTED
+  VISIT_SCHEDULED
+  NEGOTIATING
+  AGREEMENT
+  CLOSED_WON
+  CLOSED_LOST
+  ON_HOLD
+}
+
+/// Land in Bangladesh is quoted in several units at once. Records store whatever
+/// unit the seller used; `Property.areaSqft` holds the normalised value so that
+/// sorting and range filters work across mixed-unit records.
+enum AreaUnit {
+  KATHA
+  BIGHA
+  DECIMAL
+  SQFT
+  SQ_YARD
+  ACRE
+}
+
+enum VideoProvider {
+  FACEBOOK
+  TIKTOK
+  YOUTUBE
+}
+
+enum SourcePlatform {
+  FACEBOOK
+  TIKTOK
+  YOUTUBE
+  WHATSAPP
+  DIRECT
+  OTHER
+}
+
+enum Facing {
+  NORTH
+  SOUTH
+  EAST
+  WEST
+  NORTH_EAST
+  NORTH_WEST
+  SOUTH_EAST
+  SOUTH_WEST
+}
+
+enum BuyerStatus {
+  ACTIVE
+  MATCHED
+  CLOSED
+  INACTIVE
+}
+
+enum InquiryStatus {
+  INTERESTED
+  VISITED
+  OFFER_MADE
+  REJECTED
+  WON
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  RESTORE
+  STATUS_CHANGE
+  CLOSE_DEAL
+  COMMISSION_RECEIVED
+  LOGIN
+  LOGIN_FAILED
+  LOGOUT
+  PASSWORD_CHANGE
+  SESSION_REVOKE
+  SETTINGS_UPDATE
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Auth
+// ─────────────────────────────────────────────────────────────────────────────
+
+model User {
+  id           String @id @default(uuid()) @db.Uuid
+  email        String @unique
+  passwordHash String
+  name         String
+  /// UI language preference: "en" | "bn".
+  locale       String @default("bn")
+
+  /// Reset to 0 on a successful login. `lockedUntil` is the authoritative gate —
+  /// the counter alone is not, because it would otherwise lock the account forever.
+  failedAttempts    Int       @default(0)
+  lockedUntil       DateTime? @db.Timestamptz(3)
+  lastLoginAt       DateTime? @db.Timestamptz(3)
+  /// Sessions issued before this instant are rejected, so a password change can
+  /// invalidate every other device without a bulk UPDATE.
+  passwordChangedAt DateTime  @default(now()) @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  sessions  Session[]
+  auditLogs AuditLog[]
+
+  @@map("users")
+}
+
+/// Opaque server-side sessions. The cookie holds a random token; only its SHA-256
+/// hash is stored here, so a database leak does not hand over live sessions.
+model Session {
+  id        String @id @default(uuid()) @db.Uuid
+  userId    String @db.Uuid
+  tokenHash String @unique
+
+  userAgent String?
+  ip        String?
+
+  /// Sliding expiry, pushed forward on use.
+  expiresAt DateTime  @db.Timestamptz(3)
+  /// Hard ceiling set at creation — a session cannot outlive this however often
+  /// it is used.
+  absoluteExpiresAt DateTime  @db.Timestamptz(3)
+  lastUsedAt        DateTime  @default(now()) @db.Timestamptz(3)
+  revokedAt         DateTime? @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Core domain
+// ─────────────────────────────────────────────────────────────────────────────
+
+model Property {
+  id String @id @default(uuid()) @db.Uuid
+
+  // ── The four required fields ──
+  title        String
+  contactName  String
+  contactPhone String
+  /// Videos live in PropertyVideo (a listing often has several clips).
+
+  altPhone String?
+
+  type   PropertyType
+  status PropertyStatus @default(NEW)
+
+  // ── Money. All Decimal(14,2); serialised to the API as strings. ──
+  askingPrice     Decimal? @db.Decimal(14, 2)
+  negotiatedPrice Decimal? @db.Decimal(14, 2)
+  /// Set only when the deal closes. The basis for commissionAmount.
+  finalSalePrice  Decimal? @db.Decimal(14, 2)
+
+  /// Percent, e.g. 2.50 means 2.5%. Defaults from Settings at creation time and is
+  /// then frozen on the record, so changing the global default never rewrites the
+  /// commission on deals already in flight.
+  commissionRate Decimal @default(2.00) @db.Decimal(5, 2)
+  /// Computed server-side at close: finalSalePrice × commissionRate / 100.
+  commissionAmount Decimal? @db.Decimal(14, 2)
+
+  commissionReceived   Boolean   @default(false)
+  commissionReceivedAt DateTime? @db.Timestamptz(3)
+
+  // ── Size ──
+  area     Decimal? @db.Decimal(12, 3)
+  areaUnit AreaUnit @default(KATHA)
+  /// Normalised from (area, areaUnit) on every write. Enables cross-unit filtering.
+  areaSqft Decimal? @db.Decimal(14, 2)
+
+  // ── Location, structured so district filtering actually works ──
+  division    String?
+  district    String?
+  upazila     String?
+  areaName    String?
+  addressLine String?
+  landmark    String?
+
+  // ── Building/flat specifics; null for raw land ──
+  bedrooms      Int?
+  bathrooms     Int?
+  floorNo       Int?
+  totalFloors   Int?
+  facing        Facing?
+  isReadyToMove Boolean @default(false)
+
+  // ── Provenance ──
+  sourceUrl      String?
+  sourcePlatform SourcePlatform @default(FACEBOOK)
+
+  notes String?
+  tags  String[] @default([])
+
+  closedAt  DateTime? @db.Timestamptz(3)
+  deletedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @db.Timestamptz(3)
+
+  videos       PropertyVideo[]
+  inquiries    Inquiry[]
+  statusEvents StatusEvent[]
+
+  // Every list query filters on deletedAt, so it leads the composite indexes.
+  @@index([deletedAt, status])
+  @@index([deletedAt, type])
+  @@index([deletedAt, district])
+  @@index([deletedAt, createdAt])
+  @@index([status, closedAt])
+  @@index([askingPrice])
+  @@index([areaSqft])
+  @@map("properties")
+}
+
+model PropertyVideo {
+  id         String @id @default(uuid()) @db.Uuid
+  propertyId String @db.Uuid
+
+  /// The URL as pasted, kept so the UI can offer "open on Facebook" when an embed
+  /// is blocked (private posts frequently are).
+  url      String
+  provider VideoProvider
+  /// Built server-side by utils/video.ts. Never accepted from the client — this
+  /// value goes straight into an iframe src.
+  embedUrl String
+  label    String?
+  sortOrder Int    @default(0)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([propertyId, sortOrder])
+  @@map("property_videos")
+}
+
+model Buyer {
+  id       String  @id @default(uuid()) @db.Uuid
+  name     String
+  phone    String
+  altPhone String?
+
+  budgetMin Decimal? @db.Decimal(14, 2)
+  budgetMax Decimal? @db.Decimal(14, 2)
+
+  preferredTypes PropertyType[] @default([])
+  preferredAreas String[]       @default([])
+
+  status BuyerStatus @default(ACTIVE)
+  notes  String?
+
+  deletedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @db.Timestamptz(3)
+
+  inquiries Inquiry[]
+
+  @@index([deletedAt, status])
+  @@index([deletedAt, createdAt])
+  @@map("buyers")
+}
+
+/// Join between a buyer and a property they were shown. This is the table that makes
+/// the referral business work: one buyer sees many properties, one property is shown
+/// to many buyers.
+model Inquiry {
+  id         String @id @default(uuid()) @db.Uuid
+  propertyId String @db.Uuid
+  buyerId    String @db.Uuid
+
+  status       InquiryStatus @default(INTERESTED)
+  offeredPrice Decimal?      @db.Decimal(14, 2)
+  visitedAt    DateTime?     @db.Timestamptz(3)
+  notes        String?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  buyer    Buyer    @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+
+  @@unique([propertyId, buyerId])
+  @@index([buyerId])
+  @@index([propertyId, status])
+  @@map("inquiries")
+}
+
+/// One row per status change. Powers the detail-page timeline, the "stale for N days"
+/// badges, and every funnel/duration metric on the dashboard — all without extra
+/// bookkeeping elsewhere.
+model StatusEvent {
+  id         String @id @default(uuid()) @db.Uuid
+  propertyId String @db.Uuid
+
+  /// Null on the row written at creation time.
+  fromStatus PropertyStatus?
+  toStatus   PropertyStatus
+  note       String?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([propertyId, createdAt])
+  @@index([createdAt])
+  @@map("status_events")
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Operational
+// ─────────────────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id     String  @id @default(uuid()) @db.Uuid
+  /// Null for failed logins, where no user is authenticated yet.
+  userId String? @db.Uuid
+
+  action AuditAction
+  entity String
+  /// Not a foreign key on purpose: the log must survive the row it describes.
+  entityId String? @db.Uuid
+
+  /// Changed fields only, as { field: { from, to } }. Never contains password hashes
+  /// or session tokens — audit.service.ts strips them.
+  diff Json?
+
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@index([userId, createdAt])
+  @@map("audit_logs")
+}
+
+/// Singleton row, always id = 1. Enforced in settings.service.ts via upsert.
+model Settings {
+  id Int @id @default(1)
+
+  defaultCommissionRate Decimal @default(2.00) @db.Decimal(5, 2)
+  currency              String  @default("BDT")
+  locale                String  @default("bn")
+
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@map("settings")
+}

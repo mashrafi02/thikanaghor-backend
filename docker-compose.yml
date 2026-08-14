@@ -1,0 +1,27 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: thikanaghor-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: thikanaghor
+      POSTGRES_PASSWORD: thikanaghor_dev
+      POSTGRES_DB: thikanaghor
+      # Deterministic collation, so ORDER BY on Bangla text behaves the same
+      # locally as it will on Neon in production.
+      POSTGRES_INITDB_ARGS: '--encoding=UTF8 --locale=C.UTF-8'
+    ports:
+      # 5433 on the host so this never collides with a natively installed Postgres.
+      - '5433:5432'
+    volumes:
+      - thikanaghor_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U thikanaghor -d thikanaghor']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  thikanaghor_pgdata:
+    name: thikanaghor_pgdata
