@@ -12,10 +12,9 @@ import {
   enumArrayQuery,
   moneyField,
   numberField,
-  optionalPhone,
   optionalText,
   paginationQuery,
-  requiredPhone,
+  phoneList,
   searchQuery,
   shortText,
   stringArrayQuery,
@@ -48,10 +47,9 @@ const baseProperty = {
   // ── the four required fields ──
   title: shortText('Title', 200),
   contactName: shortText('Contact name', 120),
-  contactPhone: requiredPhone('Contact phone'),
+  phones: phoneList('Contact phone'),
   videos: z.array(videoInput).max(10, 'At most 10 videos per property').default([]),
 
-  altPhone: optionalPhone('Alternate phone'),
   type: z.nativeEnum(PropertyType),
 
   askingPrice: moneyField('Asking price').optional(),

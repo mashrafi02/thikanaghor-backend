@@ -17,6 +17,33 @@ import type { PropertyDetail, PropertyWithVideos } from './property.service.js';
  * where it leaves the server.
  */
 
+/**
+ * One contact number, with every form the client needs precomputed.
+ *
+ * `whatsapp` is null for landlines rather than a link that opens WhatsApp to a chat that
+ * cannot exist — the UI renders the button only when it is present. Computing it here
+ * keeps the "which numbers can take a WhatsApp message" rule in one place instead of
+ * duplicated into the property page, the buyer page and anything added later.
+ */
+export function serializePhone(phone: {
+  id: string;
+  number: string;
+  kind: string;
+  label: string | null;
+  sortOrder: number;
+}) {
+  return {
+    id: phone.id,
+    number: phone.number,
+    kind: phone.kind,
+    label: phone.label,
+    sortOrder: phone.sortOrder,
+    display: formatPhoneForDisplay(phone.number),
+    tel: toTelHref(phone.number),
+    whatsapp: toWhatsAppHref(phone.number),
+  };
+}
+
 function serializeVideo(video: PropertyWithVideos['videos'][number]) {
   return {
     id: video.id,
@@ -46,13 +73,12 @@ function serializeBase(property: PropertyWithVideos) {
 
     title: property.title,
     contactName: property.contactName,
-    contactPhone: property.contactPhone,
-    // Precomputed so the frontend does not reimplement Bangladeshi phone formatting.
-    contactPhoneDisplay: formatPhoneForDisplay(property.contactPhone),
-    contactPhoneTel: toTelHref(property.contactPhone),
-    contactPhoneWhatsApp: toWhatsAppHref(property.contactPhone),
-    altPhone: property.altPhone,
-    altPhoneDisplay: property.altPhone ? formatPhoneForDisplay(property.altPhone) : null,
+    /**
+     * Every contact number, ordered — index 0 is the primary, which is what a list row
+     * and the call button use. Precomputed display/tel/whatsapp forms travel with each
+     * one so the frontend never reimplements Bangladeshi phone formatting.
+     */
+    phones: property.phones.map(serializePhone),
 
     type: property.type,
     status: property.status,
@@ -161,8 +187,12 @@ export function serializePropertyDetail(property: PropertyDetail) {
       buyer: {
         id: inquiry.buyer.id,
         name: inquiry.buyer.name,
-        phone: inquiry.buyer.phone,
-        phoneDisplay: formatPhoneForDisplay(inquiry.buyer.phone),
+        // Only the primary number is included on an inquiry row — see the note on the
+        // detail include for why the full list is not pulled in here.
+        phone: inquiry.buyer.phones[0]?.number ?? null,
+        phoneDisplay: inquiry.buyer.phones[0]
+          ? formatPhoneForDisplay(inquiry.buyer.phones[0].number)
+          : null,
         status: inquiry.buyer.status,
       },
     })),

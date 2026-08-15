@@ -1,7 +1,6 @@
 import { serialize } from '../utils/money.js';
-import { formatPhoneForDisplay, toTelHref, toWhatsAppHref } from '../utils/phone.js';
 import type { BuyerWithInquiries, PropertyMatch } from './buyer.service.js';
-import { serializeProperty } from './property.serializer.js';
+import { serializePhone, serializeProperty } from './property.serializer.js';
 
 /** Same contract as the property serializer: Decimals leave as strings, never numbers. */
 
@@ -10,12 +9,8 @@ export function serializeBuyer(buyer: BuyerWithInquiries) {
     id: buyer.id,
     name: buyer.name,
 
-    phone: buyer.phone,
-    phoneDisplay: formatPhoneForDisplay(buyer.phone),
-    phoneTel: toTelHref(buyer.phone),
-    phoneWhatsApp: toWhatsAppHref(buyer.phone),
-    altPhone: buyer.altPhone,
-    altPhoneDisplay: buyer.altPhone ? formatPhoneForDisplay(buyer.altPhone) : null,
+    /** Ordered; index 0 is the primary. Same shape as a property's phones. */
+    phones: buyer.phones.map(serializePhone),
 
     budgetMin: serialize(buyer.budgetMin),
     budgetMax: serialize(buyer.budgetMax),

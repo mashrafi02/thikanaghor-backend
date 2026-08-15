@@ -328,6 +328,7 @@ export async function getAttentionList(limit = 20) {
       statusEvents: { every: { createdAt: { lt: cutoff } } },
     },
     include: {
+      phones: { orderBy: { sortOrder: 'asc' } },
       videos: true,
       statusEvents: { orderBy: { createdAt: 'desc' }, take: 1 },
     },

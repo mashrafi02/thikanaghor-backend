@@ -102,12 +102,89 @@ describe('create', () => {
   });
 
   it('normalises the contact phone and precomputes display forms', async () => {
-    const property = await createProperty({ contactPhone: '০১৭১২-৩৪৫৬৭৮' });
+    const property = await createProperty({ phones: [{ number: '০১৭১২-৩৪৫৬৭৮' }] });
 
-    expect(property.contactPhone).toBe('+8801712345678');
-    expect(property.contactPhoneDisplay).toBe('01712-345678');
-    expect(property.contactPhoneTel).toBe('tel:+8801712345678');
-    expect(property.contactPhoneWhatsApp).toBe('https://wa.me/8801712345678');
+    expect(property.phones).toHaveLength(1);
+    expect(property.phones[0].number).toBe('+8801712345678');
+    expect(property.phones[0].display).toBe('01712-345678');
+    expect(property.phones[0].tel).toBe('tel:+8801712345678');
+    expect(property.phones[0].whatsapp).toBe('https://wa.me/8801712345678');
+    expect(property.phones[0].kind).toBe('MOBILE');
+  });
+
+  it('stores several numbers, in order, with their labels', async () => {
+    const property = await createProperty({
+      phones: [
+        { number: '01712345678', label: 'Owner' },
+        { number: '01812345678', label: 'Caretaker' },
+        { number: '02-9123456', label: 'Office' },
+      ],
+    });
+
+    expect(property.phones.map((p: { number: string }) => p.number)).toEqual([
+      '+8801712345678',
+      '+8801812345678',
+      '+88029123456',
+    ]);
+    expect(property.phones.map((p: { label: string | null }) => p.label)).toEqual([
+      'Owner',
+      'Caretaker',
+      'Office',
+    ]);
+    // sortOrder 0 is the primary — the number the list row and call button use.
+    expect(property.phones.map((p: { sortOrder: number }) => p.sortOrder)).toEqual([0, 1, 2]);
+  });
+
+  it('accepts a landline and refuses to offer WhatsApp on it', async () => {
+    // The whole reason `kind` is stored rather than re-derived: a wa.me link for a
+    // landline opens a chat that can never exist.
+    const property = await createProperty({ phones: [{ number: '02-9123456' }] });
+
+    expect(property.phones[0].kind).toBe('LANDLINE');
+    expect(property.phones[0].number).toBe('+88029123456');
+    expect(property.phones[0].display).toBe('029123456');
+    expect(property.phones[0].tel).toBe('tel:+88029123456');
+    expect(property.phones[0].whatsapp).toBeNull();
+  });
+
+  it('rejects the same number twice', async () => {
+    const res = await auth.agent
+      .post('/api/properties')
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send(
+        propertyPayload({
+          // Different shapes, same number — the duplicate check runs after normalisation.
+          phones: [{ number: '01712345678' }, { number: '+880 1712 345678' }],
+        }),
+      );
+
+    expect(res.status).toBe(400);
+  });
+
+  it('requires at least one number', async () => {
+    const res = await auth.agent
+      .post('/api/properties')
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send(propertyPayload({ phones: [] }));
+
+    expect(res.status).toBe(400);
+    expect(res.body.details).toHaveProperty('phones');
+  });
+
+  it('replaces the whole phone list on update', async () => {
+    const property = await createProperty({
+      phones: [{ number: '01712345678' }, { number: '01812345678' }],
+    });
+
+    const res = await auth.agent
+      .patch(`/api/properties/${property.id}`)
+      .set('X-CSRF-Token', auth.csrfToken)
+      .send({ phones: [{ number: '01912345678' }] });
+
+    expect(res.status).toBe(200);
+    // Wholesale replacement, not a merge: the two originals are gone.
+    expect(res.body.data.property.phones).toHaveLength(1);
+    expect(res.body.data.property.phones[0].number).toBe('+8801912345678');
   });
 
   it('derives the embed URL server-side and never trusts a client-supplied one', async () => {
@@ -162,10 +239,10 @@ describe('create', () => {
     const res = await auth.agent
       .post('/api/properties')
       .set('X-CSRF-Token', auth.csrfToken)
-      .send(propertyPayload({ contactPhone: '12345' }));
+      .send(propertyPayload({ phones: [{ number: '12345' }] }));
 
     expect(res.status).toBe(400);
-    expect(res.body.details).toHaveProperty('contactPhone');
+    expect(res.body.details).toHaveProperty('phones.0.number');
   });
 
   it('rejects a negotiated price above the asking price', async () => {
@@ -419,7 +496,7 @@ describe('search and filtering', () => {
       askingPrice: '5000000',
       area: 5,
       areaUnit: 'KATHA',
-      contactPhone: '01712345678',
+      phones: [{ number: '01712345678' }],
     });
     await createProperty({
       title: 'Uttara Flat',
@@ -429,7 +506,7 @@ describe('search and filtering', () => {
       area: 1400,
       areaUnit: 'SQFT',
       contactName: 'Karim Mia',
-      contactPhone: '01812345678',
+      phones: [{ number: '01812345678' }],
     });
     await createProperty({
       title: 'Chattogram Commercial Space',
@@ -438,14 +515,14 @@ describe('search and filtering', () => {
       askingPrice: '20000000',
       area: 10,
       areaUnit: 'KATHA',
-      contactPhone: '01912345678',
+      phones: [{ number: '01912345678' }],
     });
   });
 
   it('searches Bangla and English titles by substring', async () => {
     await createProperty({
       title: 'বসুন্ধরা আবাসিক এলাকায় জমি',
-      contactPhone: '01612345678',
+      phones: [{ number: '01612345678' }],
     });
 
     const res = await auth.agent.get('/api/properties').query({ q: 'বসুন্ধরা' });

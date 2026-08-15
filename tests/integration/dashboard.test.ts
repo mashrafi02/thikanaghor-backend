@@ -42,7 +42,7 @@ async function seedProperty(options: SeedOptions = {}) {
     data: {
       title: `Seed property ${String(seedCounter)}`,
       contactName: 'Seed Contact',
-      contactPhone: '+8801712345678',
+      phones: { create: [{ number: '+8801712345678', sortOrder: 0 }] },
       type: options.type ?? PropertyType.LAND,
       status: options.status ?? PropertyStatus.NEW,
       askingPrice: options.askingPrice ?? '5000000',

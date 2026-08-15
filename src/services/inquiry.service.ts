@@ -17,7 +17,15 @@ const inquiryInclude = {
   property: {
     select: { id: true, title: true, type: true, status: true, askingPrice: true },
   },
-  buyer: { select: { id: true, name: true, phone: true, status: true } },
+  buyer: {
+    select: {
+      id: true,
+      name: true,
+      status: true,
+      // Primary number only — an inquiry row shows one.
+      phones: { orderBy: { sortOrder: 'asc' }, take: 1 },
+    },
+  },
 } as const;
 
 export async function createInquiry(

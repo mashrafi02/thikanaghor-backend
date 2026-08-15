@@ -3,10 +3,9 @@ import { z } from 'zod';
 import {
   enumArrayQuery,
   moneyField,
-  optionalPhone,
   optionalText,
   paginationQuery,
-  requiredPhone,
+  phoneList,
   searchQuery,
   shortText,
 } from './common.validator.js';
@@ -15,8 +14,7 @@ export const BUYER_SORT_FIELDS = ['createdAt', 'updatedAt', 'name', 'status'] as
 
 const baseBuyer = {
   name: shortText('Name', 120),
-  phone: requiredPhone('Phone'),
-  altPhone: optionalPhone('Alternate phone'),
+  phones: phoneList('Phone'),
 
   budgetMin: moneyField('Minimum budget').optional(),
   budgetMax: moneyField('Maximum budget').optional(),

@@ -28,6 +28,7 @@ import type { SessionContextInfo } from './session.service.js';
  */
 
 const buyerInclude = {
+  phones: { orderBy: { sortOrder: 'asc' } },
   inquiries: {
     include: {
       property: {
@@ -61,7 +62,8 @@ export async function listBuyers(query: ListBuyersQuery): Promise<{
     const phoneTerm = toPhoneSearchTerm(query.q);
     where.OR = [
       { name: containsFilter(query.q) },
-      ...(phoneTerm ? [{ phone: containsFilter(phoneTerm) }] : []),
+      // Now a relation: any of a buyer's numbers matching is a hit on the buyer.
+      ...(phoneTerm ? [{ phones: { some: { number: containsFilter(phoneTerm) } } }] : []),
     ];
   }
 
@@ -106,7 +108,10 @@ export async function createBuyer(
   userId: string,
   context: SessionContextInfo,
 ): Promise<BuyerWithInquiries> {
-  const buyer = await prisma.buyer.create({ data: input });
+  const { phones, ...rest } = input;
+  const buyer = await prisma.buyer.create({
+    data: { ...rest, phones: { create: phones } },
+  });
 
   await recordAudit({
     userId,
@@ -127,15 +132,27 @@ export async function updateBuyer(
   context: SessionContextInfo,
 ): Promise<BuyerWithInquiries> {
   const existing = await findOrThrow(id);
+  const { phones, ...rest } = input;
 
-  await prisma.buyer.update({ where: { id }, data: input });
+  // Replaced wholesale rather than diffed, for the same reason as a property's phones:
+  // the list is short and its order is meaningful.
+  await prisma.$transaction(async (tx) => {
+    await tx.buyer.update({ where: { id }, data: rest });
+
+    if (phones !== undefined) {
+      await tx.buyerPhone.deleteMany({ where: { buyerId: id } });
+      await tx.buyerPhone.createMany({
+        data: phones.map((phone) => ({ ...phone, buyerId: id })),
+      });
+    }
+  });
 
   await recordAudit({
     userId,
     action: AuditAction.UPDATE,
     entity: 'Buyer',
     entityId: id,
-    diff: buildDiff(existing as unknown as Record<string, unknown>, input),
+    diff: buildDiff(existing as unknown as Record<string, unknown>, rest),
     ip: context.ip,
     userAgent: context.userAgent,
   });
@@ -215,7 +232,7 @@ export type MatchReason =
   | { code: 'PREFERRED_AREA'; value: string };
 
 export interface PropertyMatch {
-  property: Prisma.PropertyGetPayload<{ include: { videos: true } }>;
+  property: Prisma.PropertyGetPayload<{ include: { phones: true; videos: true } }>;
   score: number;
   reasons: MatchReason[];
 }
@@ -254,7 +271,7 @@ export async function findMatches(buyerId: string): Promise<PropertyMatch[]> {
 
   const candidates = await prisma.property.findMany({
     where,
-    include: { videos: true },
+    include: { phones: { orderBy: { sortOrder: 'asc' } }, videos: true },
     orderBy: { createdAt: 'desc' },
     take: MATCH_CANDIDATE_LIMIT,
   });

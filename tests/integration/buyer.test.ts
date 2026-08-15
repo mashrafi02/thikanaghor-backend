@@ -16,7 +16,7 @@ let auth: AuthedAgent;
 function buyerPayload(overrides: Record<string, unknown> = {}) {
   return {
     name: 'Jahangir Alam',
-    phone: '01812345678',
+    phones: [{ number: '01812345678' }],
     budgetMin: '4000000',
     budgetMax: '6000000',
     preferredTypes: ['LAND'],
@@ -70,10 +70,10 @@ afterAll(async () => {
 
 describe('buyer CRUD', () => {
   it('creates a buyer with normalised phone and string budgets', async () => {
-    const buyer = await createBuyer({ phone: '০১৮১২-৩৪৫৬৭৮' });
+    const buyer = await createBuyer({ phones: [{ number: '০১৮১২-৩৪৫৬৭৮' }] });
 
-    expect(buyer.phone).toBe('+8801812345678');
-    expect(buyer.phoneDisplay).toBe('01812-345678');
+    expect(buyer.phones[0].number).toBe('+8801812345678');
+    expect(buyer.phones[0].display).toBe('01812-345678');
     expect(buyer.budgetMin).toBe('4000000.00');
     expect(buyer.budgetMax).toBe('6000000.00');
     expect(buyer.status).toBe('ACTIVE');
@@ -103,8 +103,8 @@ describe('buyer CRUD', () => {
   });
 
   it('searches by name and partial phone', async () => {
-    await createBuyer({ name: 'Jahangir Alam', phone: '01812345678' });
-    await createBuyer({ name: 'Selina Begum', phone: '01912345678' });
+    await createBuyer({ name: 'Jahangir Alam', phones: [{ number: '01812345678' }] });
+    await createBuyer({ name: 'Selina Begum', phones: [{ number: '01912345678' }] });
 
     expect(
       (await auth.agent.get('/api/buyers').query({ q: 'Selina' })).body.data.items,

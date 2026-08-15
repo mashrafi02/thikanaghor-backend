@@ -11,6 +11,7 @@ import type { SessionContextInfo } from '../services/session.service.js';
 import { buildPaginationMeta, sendSuccess } from '../utils/apiResponse.js';
 import { asyncErrorHandler } from '../utils/asyncErrorHandler.js';
 import { appError } from '../utils/globalError.js';
+import { formatPhoneForDisplay } from '../utils/phone.js';
 import { serialize } from '../utils/money.js';
 import type {
   CreateBuyerInput,
@@ -123,7 +124,11 @@ function serializeInquiry(inquiry: Awaited<ReturnType<typeof inquiryService.crea
     buyer: {
       id: inquiry.buyer.id,
       name: inquiry.buyer.name,
-      phone: inquiry.buyer.phone,
+      // Primary number only, matching what the include selects.
+      phone: inquiry.buyer.phones[0]?.number ?? null,
+      phoneDisplay: inquiry.buyer.phones[0]
+        ? formatPhoneForDisplay(inquiry.buyer.phones[0].number)
+        : null,
       status: inquiry.buyer.status,
     },
   };

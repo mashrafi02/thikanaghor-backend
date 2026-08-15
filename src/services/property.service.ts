@@ -108,14 +108,27 @@ export const ACTIVE_STATUSES = [
 // ── shared query shape ───────────────────────────────────────────────────────
 
 const propertyInclude = {
+  phones: { orderBy: { sortOrder: 'asc' } },
   videos: { orderBy: { sortOrder: 'asc' } },
 } satisfies Prisma.PropertyInclude;
 
 const propertyDetailInclude = {
+  phones: { orderBy: { sortOrder: 'asc' } },
   videos: { orderBy: { sortOrder: 'asc' } },
   statusEvents: { orderBy: { createdAt: 'desc' } },
   inquiries: {
-    include: { buyer: { select: { id: true, name: true, phone: true, status: true } } },
+    include: {
+      buyer: {
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          // Only the primary number: an inquiry row shows one, and pulling every buyer's
+          // full phone list into every property detail response is waste.
+          phones: { orderBy: { sortOrder: 'asc' }, take: 1 },
+        },
+      },
+    },
     orderBy: { createdAt: 'desc' },
   },
 } satisfies Prisma.PropertyInclude;
@@ -202,7 +215,8 @@ function buildWhere(query: ListPropertiesQuery): Prisma.PropertyWhereInput {
       { title: containsFilter(query.q) },
       { contactName: containsFilter(query.q) },
       { areaName: containsFilter(query.q) },
-      ...(phoneTerm ? [{ contactPhone: containsFilter(phoneTerm) }] : []),
+      // Now a relation: any of a listing's numbers matching is a hit on the listing.
+      ...(phoneTerm ? [{ phones: { some: { number: containsFilter(phoneTerm) } } }] : []),
     ];
   }
 
@@ -260,7 +274,7 @@ export async function createProperty(
   userId: string,
   context: SessionContextInfo,
 ): Promise<PropertyDetail> {
-  const { videos, area, areaUnit, commissionRate, ...rest } = input;
+  const { phones, videos, area, areaUnit, commissionRate, ...rest } = input;
 
   // Fall back to the configured default so the rate is always concrete on the record.
   // Freezing it at creation means changing the global default later never rewrites
@@ -276,6 +290,7 @@ export async function createProperty(
         area: area?.toString() ?? null,
         areaSqft: resolveAreaSqft(area, areaUnit),
         commissionRate: rate,
+        phones: { create: phones },
         videos: { create: buildVideoRows(videos) },
       },
       include: propertyDetailInclude,
@@ -314,7 +329,7 @@ export async function updateProperty(
 ): Promise<PropertyDetail> {
   const existing = await findOrThrow(id);
 
-  const { videos, area, areaUnit, ...rest } = input;
+  const { phones, videos, area, areaUnit, ...rest } = input;
 
   // Area and its unit are coupled: changing either invalidates the stored sqft, so
   // recompute from whichever values apply after the update.
@@ -333,8 +348,16 @@ export async function updateProperty(
       },
     });
 
-    // Videos are replaced wholesale rather than diffed. The list is small and
-    // ordered, and a partial update would have to reconcile ordering anyway.
+    // Phones, like videos, are replaced wholesale rather than diffed: the list is short
+    // and its order is meaningful (index 0 is the primary), so a partial update would
+    // have to reconcile ordering anyway.
+    if (phones !== undefined) {
+      await tx.propertyPhone.deleteMany({ where: { propertyId: id } });
+      await tx.propertyPhone.createMany({
+        data: phones.map((phone) => ({ ...phone, propertyId: id })),
+      });
+    }
+
     if (videos !== undefined) {
       await tx.propertyVideo.deleteMany({ where: { propertyId: id } });
       if (videos.length > 0) {

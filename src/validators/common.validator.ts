@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../config/constants.js';
 import { numericInput } from '../utils/bengali.js';
 import { isWithinRange, serialize, toDecimal } from '../utils/money.js';
-import { isValidPhone, normalizePhone } from '../utils/phone.js';
+import { isValidPhone, parsePhone } from '../utils/phone.js';
 
 /**
  * Reusable schema primitives.
@@ -102,34 +102,57 @@ export function numberField(
 }
 
 /**
- * A Bangladeshi mobile number, normalised to E.164 on the way in so the same person
- * always matches themselves however the number was written in the original post.
+ * The contact numbers on a property or a buyer.
  *
- * Required and optional are separate functions rather than one with a boolean flag:
- * a flag that changes the return type widens the result to `string | undefined` for
- * both cases, which then silently breaks Prisma's input typing at the call site.
+ * `kind` is **not** accepted from the client. It is derived from the number itself by
+ * `parsePhone`, because it decides whether a WhatsApp link is offered and a client that
+ * mislabelled a landline as a mobile would produce a button that goes nowhere.
+ *
+ * At least one number is required — it is one of the four fields the whole record exists
+ * to capture. The cap is a sanity bound, not a business rule.
  */
-export const requiredPhone = (label: string) =>
+export const phoneList = (label: string, { min = 1, max = 8 } = {}) =>
   z
-    .string()
-    .trim()
-    .min(1, `${label} is required`)
-    .refine(isValidPhone, `${label} must be a valid Bangladeshi mobile number`)
-    .transform((value) => normalizePhone(value) as string);
-
-export const optionalPhone = (label: string) =>
-  z
-    .string()
-    .trim()
-    .transform((value) => (value === '' ? undefined : value))
-    .optional()
-    .refine(
-      (value) => value === undefined || isValidPhone(value),
-      `${label} must be a valid Bangladeshi mobile number`,
+    .array(
+      z.object({
+        number: z
+          .string()
+          .trim()
+          .min(1, `${label} is required`)
+          .refine(isValidPhone, `${label} must be a valid Bangladeshi phone number`),
+        label: z.string().trim().max(60).optional(),
+      }),
     )
-    .transform((value) =>
-      value === undefined ? undefined : (normalizePhone(value) as string),
-    );
+    .min(min, min === 1 ? `${label} is required` : `At least ${min} ${label} required`)
+    .max(max, `At most ${max} numbers`)
+    .transform((entries) =>
+      entries.map((entry, index) => {
+        // Non-null: `isValidPhone` above already rejected anything unparseable.
+        const parsed = parsePhone(entry.number)!;
+        return {
+          number: parsed.number,
+          kind: parsed.kind,
+          label: entry.label ?? null,
+          sortOrder: index,
+        };
+      }),
+    )
+    .superRefine((entries, context) => {
+      // Duplicates are a data-entry slip, not a meaningful state: the same number twice
+      // renders two identical call buttons. Checked after normalisation so `01712-345678`
+      // and `+8801712345678` are recognised as the same number.
+      const seen = new Set<string>();
+      for (const [index, entry] of entries.entries()) {
+        if (seen.has(entry.number)) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [index, 'number'],
+            message: 'This number is already listed',
+          });
+        }
+        seen.add(entry.number);
+      }
+    });
 
 /** Trimmed text with a length cap, so nothing unbounded reaches the database. */
 export const shortText = (label: string, max = 255) =>

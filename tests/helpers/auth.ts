@@ -62,7 +62,7 @@ export function propertyPayload(overrides: Record<string, unknown> = {}) {
   return {
     title: 'Bashundhara R/A — 5 Katha Plot',
     contactName: 'Rahim Uddin',
-    contactPhone: '01712345678',
+    phones: [{ number: '01712345678' }],
     type: 'LAND',
     askingPrice: '5000000',
     commissionRate: '2.00',

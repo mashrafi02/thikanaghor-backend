@@ -63,6 +63,14 @@ enum VideoProvider {
   YOUTUBE
 }
 
+/// Mobile or landline. Derived server-side by utils/phone.ts from the number itself —
+/// never taken from the client — because it decides whether a WhatsApp link is offered,
+/// and a WhatsApp link on a landline is a dead link.
+enum PhoneKind {
+  MOBILE
+  LANDLINE
+}
+
 enum SourcePlatform {
   FACEBOOK
   TIKTOK
@@ -179,12 +187,12 @@ model Property {
   id String @id @default(uuid()) @db.Uuid
 
   // ── The four required fields ──
-  title        String
-  contactName  String
-  contactPhone String
-  /// Videos live in PropertyVideo (a listing often has several clips).
-
-  altPhone String?
+  title       String
+  contactName String
+  /// Phones live in PropertyPhone and videos in PropertyVideo. A listing routinely
+  /// carries several of each — an owner's mobile plus a caretaker's, or an office
+  /// landline — and the previous `contactPhone` + `altPhone` pair capped it at two while
+  /// only ever wiring up the first.
 
   type   PropertyType
   status PropertyStatus @default(NEW)
@@ -239,6 +247,7 @@ model Property {
   createdAt DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt DateTime  @updatedAt @db.Timestamptz(3)
 
+  phones       PropertyPhone[]
   videos       PropertyVideo[]
   inquiries    Inquiry[]
   statusEvents StatusEvent[]
@@ -252,6 +261,36 @@ model Property {
   @@index([askingPrice])
   @@index([areaSqft])
   @@map("properties")
+}
+
+/// One contact number for a listing.
+///
+/// Modelled as rows rather than an array column for the same reason PropertyVideo is: a
+/// number is not just a string here. It carries a `kind` that gates the WhatsApp button
+/// and a label that says whose number it is, and an array would force both to be
+/// re-derived on every render.
+///
+/// `sortOrder` 0 is the primary number — the one the list row and the call button use.
+model PropertyPhone {
+  id         String @id @default(uuid()) @db.Uuid
+  propertyId String @db.Uuid
+
+  /// E.164, normalised by utils/phone.ts on write. Never stored as typed.
+  number String
+  kind   PhoneKind @default(MOBILE)
+  /// Whose number it is — "owner", "caretaker", "office". Free text: the useful labels
+  /// vary per listing and an enum would be wrong within a week.
+  label     String?
+  sortOrder Int     @default(0)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  property Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@index([propertyId, sortOrder])
+  // Search hits this column directly; the trigram index is in a hand-written migration.
+  @@index([number])
+  @@map("property_phones")
 }
 
 model PropertyVideo {
@@ -277,10 +316,9 @@ model PropertyVideo {
 }
 
 model Buyer {
-  id       String  @id @default(uuid()) @db.Uuid
-  name     String
-  phone    String
-  altPhone String?
+  id   String @id @default(uuid()) @db.Uuid
+  name String
+  /// Phones live in BuyerPhone — see the note on PropertyPhone.
 
   budgetMin Decimal? @db.Decimal(14, 2)
   budgetMax Decimal? @db.Decimal(14, 2)
@@ -295,11 +333,31 @@ model Buyer {
   createdAt DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt DateTime  @updatedAt @db.Timestamptz(3)
 
+  phones    BuyerPhone[]
   inquiries Inquiry[]
 
   @@index([deletedAt, status])
   @@index([deletedAt, createdAt])
   @@map("buyers")
+}
+
+/// A buyer's contact numbers. Identical in shape to PropertyPhone — see the note there.
+model BuyerPhone {
+  id      String @id @default(uuid()) @db.Uuid
+  buyerId String @db.Uuid
+
+  number    String
+  kind      PhoneKind @default(MOBILE)
+  label     String?
+  sortOrder Int       @default(0)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  buyer Buyer @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+
+  @@index([buyerId, sortOrder])
+  @@index([number])
+  @@map("buyer_phones")
 }
 
 /// Join between a buyer and a property they were shown. This is the table that makes

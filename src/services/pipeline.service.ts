@@ -46,6 +46,7 @@ export async function getPipeline() {
   const properties = await prisma.property.findMany({
     where: { ...notDeleted, status: { in: [...ACTIVE_STATUSES] } },
     include: {
+      phones: { orderBy: { sortOrder: 'asc' } },
       videos: true,
       statusEvents: { orderBy: { createdAt: 'desc' }, take: 1 },
     },

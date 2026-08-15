@@ -5,6 +5,7 @@ import {
   normalizePhone,
   toPhoneSearchTerm,
   toTelHref,
+  parsePhone,
   toWhatsAppHref,
 } from '../../src/utils/phone.js';
 
@@ -60,6 +61,49 @@ describe('normalizePhone', () => {
   });
 });
 
+describe('landlines', () => {
+  /**
+   * Landlines were rejected outright until the business needed them: offices, developers
+   * and land offices are reached on them. The discriminator is the numbering plan, not a
+   * guess — every Bangladeshi mobile NSN begins with 1, so anything starting 2-9 is a
+   * landline.
+   */
+  it.each([
+    ['02-9123456', '+88029123456', 'Dhaka'],
+    ['029123456', '+88029123456', 'Dhaka, no separator'],
+    ['031-2345678', '+880312345678', 'Chattogram'],
+    ['0821-123456', '+880821123456', 'Sylhet'],
+    ['+880 2 55012345', '+880255012345', 'already international'],
+  ])('normalises %s to %s (%s)', (input, expected) => {
+    expect(normalizePhone(input)).toBe(expected);
+    expect(parsePhone(input)?.kind).toBe('LANDLINE');
+  });
+
+  it('classifies mobiles and landlines apart', () => {
+    expect(parsePhone('01712345678')?.kind).toBe('MOBILE');
+    expect(parsePhone('02-9123456')?.kind).toBe('LANDLINE');
+  });
+
+  it('never offers WhatsApp on a landline', () => {
+    // A wa.me link for a landline opens a chat that cannot exist. Null is the signal to
+    // the UI not to render the button at all.
+    expect(toWhatsAppHref('+88029123456')).toBeNull();
+    expect(toWhatsAppHref('+8801712345678')).toBe('https://wa.me/8801712345678');
+  });
+
+  it('still rejects numbers that are too short or too long to be either', () => {
+    expect(normalizePhone('02-912')).toBeNull(); // 6 digits total, below any real number
+    expect(normalizePhone('0212345678901')).toBeNull(); // longer than any BD number
+  });
+
+  it('gives a landline the trunk zero back and no invented separator', () => {
+    // Where the area code ends varies by district, and a dash in the wrong place reads
+    // as a different number.
+    expect(formatPhoneForDisplay('+88029123456')).toBe('029123456');
+    expect(formatPhoneForDisplay('+880312345678')).toBe('0312345678');
+  });
+});
+
 describe('formatPhoneForDisplay', () => {
   it('renders the local form people actually read aloud', () => {
     expect(formatPhoneForDisplay('+8801712345678')).toBe('01712-345678');
@@ -81,8 +125,20 @@ describe('link helpers', () => {
 });
 
 describe('toPhoneSearchTerm', () => {
-  it('normalises a complete number for an exact match', () => {
-    expect(toPhoneSearchTerm('01712345678')).toBe('+8801712345678');
+  it('reduces a complete number to its digits, which the stored form contains', () => {
+    // '+8801712345678'.includes('01712345678') — 880 ends in the zero the local form
+    // starts with, so no normalisation is needed to match.
+    expect(toPhoneSearchTerm('01712345678')).toBe('01712345678');
+    expect('+8801712345678'.includes(toPhoneSearchTerm('01712345678'))).toBe(true);
+  });
+
+  it('matches a chunk from the middle of a landline', () => {
+    // The regression that shipped: `9123456` is a valid *complete* landline NSN on its
+    // own, so normalising the search term turned a partial query into a different number
+    // and found nothing.
+    expect('+88029123456'.includes(toPhoneSearchTerm('9123456'))).toBe(true);
+    expect('+88029123456'.includes(toPhoneSearchTerm('029123456'))).toBe(true);
+    expect('+88029123456'.includes(toPhoneSearchTerm('+880 2 9123456'))).toBe(true);
   });
 
   it('falls back to digits for a partial number, so search works while typing', () => {
