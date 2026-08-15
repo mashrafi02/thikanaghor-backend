@@ -90,7 +90,7 @@ const envSchema = z
   })
   .refine((env) => !(env.NODE_ENV === 'production' && env.TRUST_PROXY === 0), {
     message:
-      'TRUST_PROXY should be 1 in production — behind Render/Vercel every request otherwise appears to come from the proxy IP, which breaks rate limiting',
+      'TRUST_PROXY must not be 0 in production — every request would appear to come from the proxy, so one blocked IP locks out everyone. Count the hops in front of this server: 1 for Render alone, 2 when Vercel rewrites /api to it as well. Verify rather than guess — see .env.production.',
     path: ['TRUST_PROXY'],
   });
 

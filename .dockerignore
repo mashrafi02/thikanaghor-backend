@@ -1,0 +1,29 @@
+# Everything the image does not need. Keeping this tight matters twice over: it shrinks
+# the build context, and it stops a local .env being baked into a layer where it would
+# outlive any later attempt to remove it.
+
+node_modules
+dist
+tmp
+
+# Secrets. Configuration reaches the container through Render's environment, never a file.
+.env
+.env.*
+!.env.example
+
+# Tests and tooling never run in the image.
+tests
+scripts
+vitest.config.ts
+eslint.config.js
+.prettierrc*
+tsconfig.tsbuildinfo
+
+# Local Postgres, for development only.
+docker-compose.yml
+
+.git
+.gitignore
+.github
+*.md
+!README.md
