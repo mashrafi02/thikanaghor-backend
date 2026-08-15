@@ -63,6 +63,16 @@ function createInteractivePrompter(): Prompter {
   return {
     ask: (question) =>
       new Promise((resolve) => {
+        // `rl.question` writes its prompt through `_writeToOutput` too, so while muted
+        // the mask swallowed the question itself — the password prompt simply never
+        // appeared and an empty answer failed validation with no visible cause. The
+        // prompt is therefore written directly, and readline is asked with an empty
+        // query so only the typed characters are hidden.
+        if (muted) {
+          rl.output?.write(question);
+          rl.question('', (answer) => resolve(answer.trim()));
+          return;
+        }
         rl.question(question, (answer) => resolve(answer.trim()));
       }),
     setMuted: (value) => {
